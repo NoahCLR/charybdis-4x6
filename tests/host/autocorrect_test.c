@@ -40,6 +40,12 @@ static uint8_t  layout_id;
 static bool     layout_macos, caps_lock;
 static unsigned reports_sent, backspaces_sent, characters_sent, taps_sent, escapes_sent, locks_sent;
 static uint32_t last_report_at;
+// How long the computer last saw Caps Lock held, and every modifier it saw,
+// from the reports.
+static uint32_t caps_down_at, caps_held_ms;
+static uint8_t  mods_seen;
+// A wait takes time, as QMK's blocking wait_ms does: no scan runs in it.
+static bool waits_take_time;
 
 bool keyboard_report_mods_override_user(uint8_t *mods);
 
@@ -59,7 +65,7 @@ uint32_t timer_elapsed32(uint32_t before) {
     return now - before;
 }
 void wait_ms(uint16_t delay) {
-    (void)delay;
+    if (waits_take_time) now += delay;
 }
 void pointer_layer_policy_note_action(uint16_t key, bool pressed) {
     (void)key;
@@ -235,6 +241,12 @@ void send_keyboard_report(void) {
     last_report_at = now;
     for (uint16_t key = 1; key < 240; key++)
         if ((keys[key / 8u] & (1u << (key % 8u))) && !(seen_keys[key / 8u] & (1u << (key % 8u)))) host_key((uint8_t)key, mods);
+    if (keys[KC_CAPS_LOCK / 8u] & (1u << (KC_CAPS_LOCK % 8u))) {
+        if (!(seen_keys[KC_CAPS_LOCK / 8u] & (1u << (KC_CAPS_LOCK % 8u)))) caps_down_at = now;
+    } else if (seen_keys[KC_CAPS_LOCK / 8u] & (1u << (KC_CAPS_LOCK % 8u))) {
+        caps_held_ms = now - caps_down_at;
+    }
+    mods_seen |= mods;
     memcpy(seen_keys, keys, sizeof(keys));
     seen_mods = mods;
 }
@@ -326,10 +338,11 @@ static void leader_key(void) {
     scan(25u);
 }
 
-// Until the macro engine is idle and no report has gone out for a while.
+// Until the macro engine is idle, no report has gone out for a while and the
+// computer has no Caps Lock down: a tapped one is shown held for its delay.
 static void settle(void) {
     scan(12u);
-    for (unsigned guard = 0; !macro_payload_engine_idle() || now - last_report_at < 12u; guard++) {
+    for (unsigned guard = 0; !macro_payload_engine_idle() || now - last_report_at < 12u || (seen_keys[KC_CAPS_LOCK / 8u] & (1u << (KC_CAPS_LOCK % 8u))); guard++) {
         CHECK(guard < 20000u);
         scan(1u);
     }
@@ -402,6 +415,9 @@ static void reset(void) {
     screen_length = cursor = 0u;
     host_dead              = 0u;
     reports_sent = backspaces_sent = characters_sent = taps_sent = escapes_sent = locks_sent = 0u;
+    caps_down_at = caps_held_ms = 0u;
+    mods_seen    = 0u;
+    waits_take_time = false;
     caps_lock                                        = false;
     layout_id                                        = 0u;
     layout_macos                                     = false;
@@ -1272,6 +1288,35 @@ static void test_a_click_while_leading_keeps_its_place(void) {
     expect_screen("z", false);
 }
 
+// Caps Lock tapped as a behaviour taps it (owned_keycode_tap): held for
+// TAP_HOLD_CAPS_DELAY with no scan between its press and its release. The
+// computer sees it held that long, since macOS ignores a shorter press, and a
+// key typed straight after it comes out after its release.
+static void test_caps_lock_keeps_its_hold(void) {
+    begin("caps lock keeps its hold", the_list, sizeof(the_list));
+    type("hi", false);
+    waits_take_time = true;
+    CHECK(owned_keycode_tap(KC_CAPS_LOCK));
+    waits_take_time = false;
+    tap(KC_X, 0u, true);
+    settle();
+    CHECK(locks_sent == 1u && caps_held_ms >= TAP_HOLD_CAPS_DELAY);
+    expect_screen("hix", false);
+}
+
+// A bare modifier tapped as a behaviour taps it, pressed and released before
+// a scan, reaches the computer: two modifier changes are never shown as one.
+static void test_a_tapped_modifier_reaches_the_computer(void) {
+    begin("a tapped modifier reaches the computer", the_list, sizeof(the_list));
+    type("hi", false);
+    mods_seen = 0u;
+    CHECK(owned_keycode_tap(KC_LEFT_GUI));
+    settle();
+    CHECK(mods_seen == MOD_BIT(KC_LEFT_GUI) && seen_mods == 0u);
+    type("x", false);
+    expect_screen("hix", false);
+}
+
 // After a dead key that is still waiting, a lock key reaches the computer and
 // leaves the dead key waiting, and a key that types no character acts as
 // itself.
@@ -1515,6 +1560,8 @@ int main(int argc, char **argv) {
     test_the_stage_joins_the_report_path_for_the_leader();
     test_a_click_while_leading_keeps_its_place();
     test_keys_after_a_dead_key_while_leading();
+    test_caps_lock_keeps_its_hold();
+    test_a_tapped_modifier_reaches_the_computer();
     test_the_leader_takes_its_turn_behind_a_replacement();
     test_a_key_down_when_the_list_gains_a_leader_input();
     test_a_key_held_when_leading_begins();
