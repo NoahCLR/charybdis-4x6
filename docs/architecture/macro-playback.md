@@ -183,7 +183,8 @@ before the macro's own projection.
   anything is queued. The hook looks nothing up: it is at the bottom of the
   deepest reviewed stack paths.
 - **Reading and holding back.** `noah_autocorrect_scan`, after the engine's
-  scan, shows the queue one key change a pass, reading each key-down through
+  scan, shows the queue one key change a pass (one modifier change at most,
+  and Caps Lock held at least `TAP_HOLD_CAPS_DELAY`), reading each key-down through
   the host layout and following the word
   ([autocorrect](../spec/autocorrect-v1.md)). A key that ends a word waits at
   the head of the queue while the scan looks the word up.

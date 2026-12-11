@@ -35,7 +35,10 @@ down, with the modifiers the computer sees with it, whatever sent it (a plain
 key, a behaviour's tap, a combo, a custom key). While autocorrect runs, every
 key and modifier change is queued as it happens and shown to the computer
 from the matrix scan, one key change a scan, so a key reaches the computer at
-the scan after it was pressed. From the chosen host layout
+the scan after it was pressed. Two modifier changes never share a scan, so a
+modifier tapped between two scans still reaches the computer, and Caps Lock
+stays down for the computer at least `TAP_HOLD_CAPS_DELAY` (80 ms), as a tap
+holds it, since macOS ignores a shorter press. From the chosen host layout
 (settings scalar 27) it works out the character that stroke shows:
 
 - A key with Shift, AltGr or both types what the layout says. On a macOS
