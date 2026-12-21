@@ -131,6 +131,7 @@ typedef struct {
     uint8_t  leaders;         // Leader presses queued and not yet read.
     uint32_t watched_at;
     uint32_t leader_at;       // The leader's last key: its timeout counts from here.
+    uint32_t caps_shown_at;   // When the host was last shown Caps Lock going down.
     bool     synced : 1;      // live and shown describe the reports since the stage last ran.
     bool     resumed : 1;     // The stage has just started reading reports again.
     bool     on : 1;
@@ -570,20 +571,26 @@ static void autocorrect_pop(void) {
 }
 
 // Shows the host the next change at the head of the queue, unless it has to
-// wait: one key change a scan, with the modifier changes before it, so a
-// press and its release never share a report. True when what the host is
-// shown changed.
+// wait: one key change a scan, with the modifier change before it, so a
+// press and its release never share a report, and neither do two modifier
+// changes (a modifier tapped between scans). Caps Lock's release also waits
+// until the host has seen it held TAP_HOLD_CAPS_DELAY, as a tap holds it:
+// both edges of a tap can reach the queue before a scan, and macOS ignores a
+// shorter press. True when what the host is shown changed.
 static __attribute__((noinline)) bool autocorrect_pump(void) {
-    bool changed = false;
+    bool changed = false, mods_shown = false;
 
     while (autocorrect.count && autocorrect.state == AUTOCORRECT_IDLE) {
         autocorrect_edge_t edge = autocorrect.queue[autocorrect.head];
 
         switch (edge.kind < AUTOCORRECT_EDGE_DOWN ? edge.kind : AUTOCORRECT_EDGE_DOWN) {
             case AUTOCORRECT_EDGE_MODS:
+                if (mods_shown) return changed;
+                mods_shown             = true;
                 autocorrect.shown_mods = edge.value;
                 break;
             case AUTOCORRECT_EDGE_UP:
+                if (edge.value == KC_CAPS_LOCK && timer_elapsed32(autocorrect.caps_shown_at) < TAP_HOLD_CAPS_DELAY) return changed;
                 autocorrect_set_bit(autocorrect.shown, edge.value, false);
                 break;
             case AUTOCORRECT_EDGE_LEADER:
@@ -622,6 +629,7 @@ static __attribute__((noinline)) bool autocorrect_pump(void) {
         }
         autocorrect_pop();
         changed = true;
+        if (edge.kind >= AUTOCORRECT_EDGE_DOWN && edge.value == KC_CAPS_LOCK) autocorrect.caps_shown_at = timer_read32();
         if (edge.kind != AUTOCORRECT_EDGE_MODS) break;
     }
     return changed;
